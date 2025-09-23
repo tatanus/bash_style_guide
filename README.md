@@ -1,327 +1,340 @@
 # Bash Style Guide
 
-This guide defines the style, structure, and best practices for writing safe, maintainable, and portable **Bash scripts**.  
-It unifies formatting rules enforced by **shfmt** and safety recommendations enforced by **shellcheck**, alongside custom rules for consistency.
+This document defines the **Bash coding style** used for scripts in this project.  
 
 ---
 
-## Preface
+## 1. General Principles
 
-This style guide aims to:
-- Make scripts **reliable** by reducing common pitfalls.
-- Keep scripts **consistent** with automated formatting (`shfmt`) and linting (`shellcheck`).
-- Provide **clear, enforceable rules** instead of relying on "vibes".
-
----
-
-## Formatting (shfmt Rules)
-
-Scripts must be formatted using:
-
-```bash
-shfmt -i 4 -ci -bn -kp -sr -ln bash
-```
-
-### Rules Applied
-
-- **Indentation:** 4 spaces (no tabs).  
-- **Switch/case:** Case branches are indented.  
-- **Binary ops:** Place operators at the beginning of continued lines.  
-- **Keep column alignment:** shfmt will preserve aligned assignments and arguments.  
-- **Space redirects:** `> file` not `>file`.  
-- **Line length:** max 80 columns.  
-- **Language:** Scripts must explicitly target **bash** (`#!/usr/bin/env bash`).  
-
-Example:
-
-```bash
-# ✅ Correct
-for file in *; do
-    if [[ -f "${file}" ]] && grep -q "TODO" "${file}"; then
-        echo "TODO found in ${file}"
-    fi
-done
-```
+- Scripts must run on **Bash 4.0+** and be portable across **Linux (Ubuntu)** and **modern macOS with updated Bash**.
+- ⚠️ **Incompatibility**: macOS ships with Bash 3.2 by default. Features like associative arrays will not work there. Users must install a newer Bash.
+- Prefer **POSIX-compliant constructs**, but Bash-specific features (arrays, `[[ ]]`, `${var:-default}`) are allowed where beneficial.
+- **Security is the top priority**:
+  - Quote all variable expansions: `"${var}"`.
+  - Avoid `eval` (only allowed with explicit justification).
+  - Use `mktemp` for temporary files/directories.
+  - Sanitize and validate all user input, paths, and environment variables.
 
 ---
 
-## Safety & Strict Mode
+## 2. File Structure
 
 ### Shebang
-Always use:
 ```bash
 #!/usr/bin/env bash
 ```
 
-### Strict Mode
-Every script must begin with:
-```bash
-set -uo pipefail
-IFS=$'\n\t'
-```
-
-- `-u` → treat unset variables as errors.  
-- `-o pipefail` → fail pipelines on the rightmost non-zero command.  
-- `IFS=$'\n\t'` → prevent accidental word-splitting.  
-
-### No `set -e`
-Do **not** use `set -e`. Handle errors explicitly with `||` checks.
-
-```bash
-# ✅ Correct
-cd "/important/dir" || {
-    error "Failed to change directory"
-    exit 1
-}
-
-# ❌ Wrong
-set -e
-cd "/important/dir"
-rm file   # could run in the wrong directory if cd failed
-```
-
----
-
-## Functions
-
-- Always use `function snake_case_name() { ... }`.  
-- Always declare **locals explicitly** inside functions.  
-- Globals must be **readonly** or prefixed clearly (`__scriptname_var`).  
-
-```bash
-# ✅ Correct
-function process_file() {
-    local file="${1}"
-    [[ ! -f "${file}" ]] && return 1
-    echo "Processing ${file}"
-}
-```
-
----
-
-## Variables
-
-### Naming
-- **snake_case** for variables and functions.  
-- **UPPERCASE** only for readonly constants (`_PASS`, `_FAIL`).  
-- Prefix library globals with `__`.  
-
-### Quoting
-- Always quote variables: `"${var}"`.  
-- Quote even when “safe” (consistency prevents mistakes).  
-
-```bash
-# ✅ Correct
-echo "User: ${user}"
-
-# ❌ Wrong
-echo $user
-```
-
-### Constants
-- Use `readonly` for values that must not change.
-
-```bash
-readonly SCRIPT_VERSION="1.0.0"
-readonly _PASS=0
-readonly _FAIL=1
-```
-
----
-
-## Shellcheck Gotchas
-
-These are **common errors and unsafe practices flagged by shellcheck**.
-
-### `$*` vs `$@`
-- Use `"$@"` to forward args safely.  
-- `$*` collapses args into one string.
-
-```bash
-# ✅ Correct
-some_command "$@"
-
-# ❌ Wrong
-some_command $*
-```
-
-### Always Quote Variables
-```bash
-# ✅ Correct
-rm -- "${file}"
-
-# ❌ Wrong
-rm $file
-```
-
-### Use `[[ ... ]]` over `[ ... ]`
-```bash
-# ✅ Correct
-if [[ -n "${var}" ]]; then
-    echo "Variable is set"
-fi
-
-# ❌ Wrong
-if [ -n "${var}" ]; then
-    echo "Variable is set"
-fi
-```
-
-### Avoid `eval`
-Never use `eval`. Use arrays or indirect expansion instead.
-
-```bash
-# ❌ Wrong
-eval "rm -rf ${path}"
-
-# ✅ Correct
-rm -rf -- "${path}"
-```
-
-### Avoid Useless Cat
-```bash
-# ✅ Correct
-grep "foo" file
-
-# ❌ Wrong
-cat file | grep "foo"
-```
-
-### Never Parse `ls`
-```bash
-# ✅ Correct
-for f in *; do
-    echo "${f}"
-done
-
-# ❌ Wrong
-for f in $(ls); do
-    echo "${f}"
-done
-```
-
-### Use `read -r`
-Always prevent backslash interpretation.
-
-```bash
-while IFS= read -r line; do
-    echo "${line}"
-done < file
-```
-
-### Redirects with Space
-```bash
-# ✅ Correct
-echo "log" > file
-
-# ❌ Wrong
-echo "log" >file
-```
-
-### Arithmetic with `(( ))`
-```bash
-# ✅ Correct
-if ((count > 5)); then
-    echo "Too many items"
-fi
-
-# ❌ Wrong
-if [[ ${count} -gt 5 ]]; then
-    echo "Too many items"
-fi
-```
-
----
-
-## Builtins Preferred
-
-- Prefer Bash builtins (`[[ ]]`, `(( ))`, `mapfile`, arrays).  
-- Avoid forks to `grep`, `awk`, `sed` unless necessary.  
-
-```bash
-# ✅ Correct
-mapfile -t lines < file
-echo "First line: ${lines[0]}"
-```
-
----
-
-## Logging (Recommended)
-
-Scripts may use structured, colorized logging with levels:
-- `INFO`, `WARN`, `ERROR`, `FAIL`, `PASS`, `DEBUG`, `VDEBUG`
-
-```bash
-info "Starting script..."
-warn "This might take a while"
-error "Missing dependency: curl"
-```
-
-- Color controlled by `ENABLE_COLOR=1`.  
-- File logging controlled by `ENABLE_FILE_LOGGING=1`.  
-
----
-
-## Documentation (Recommended)
-
-Every script should include a **header block**:
-
+### Header Block
+Each script must include a complete header:
 ```bash
 ###############################################################################
-# NAME         : myscript.sh
-# DESCRIPTION  : Short description
+# NAME         : script_name.sh
+# DESCRIPTION  : <brief description>
 # AUTHOR       : Your Name
 # DATE CREATED : YYYY-MM-DD
 ###############################################################################
 # EDIT HISTORY:
-# DATE       | EDITED BY   | DESCRIPTION OF CHANGE
-# -----------|-------------|-----------------------------------------------
-# 2025-09-22 | Your Name   | Initial creation
+# DATE       | EDITED BY    | DESCRIPTION
+# -----------|--------------|-----------------------------------------------
+# YYYY-MM-DD | Your Name    | Initial creation
 ###############################################################################
 ```
 
-Every function should include **proc-docs**:
+### Strict Mode
+```bash
+set -uo pipefail
+IFS=$'\n\t'
+```
+- ❌ **Never use `set -e`** — it causes hidden, hard-to-debug failures when commands fail inside subshells, conditionals, or pipelines.  
+- ✅ Instead, always use explicit error checks (`if`, `||`, `$?`). This makes the script’s behavior predictable and debuggable.
+
+---
+
+## 3. Naming Conventions
+
+- **Functions** → `snake_case_name`
+- **Variables** → `snake_case`
+- **Constants** → `UPPERCASE` (no leading underscores)
+- **File-scope constants** → `readonly`
+
+Examples:
+```bash
+function validate_paths_writable() {
+    # Implementation
+    return 0
+}
+
+log_path="/tmp/logs"
+readonly log_path
+
+VERSION="1.0.0"
+PASS=0
+FAIL=1
+readonly VERSION PASS FAIL
+```
+
+---
+
+## 4. Functions
+
+Every function must include **proc-doc comments**:
 
 ```bash
 ###############################################################################
-# say_hello
+# function_name
 #------------------------------------------------------------------------------
-# Purpose  : Print a greeting
+# Purpose  : What the function does
+# Usage    : function_name [args]
 # Arguments:
-#   $1 : Name (string, required)
-# Returns : 0 on success; 1 on error
+#   $1 : Description
+#   $2 : Description
+# Returns  : exit code meaning
+# Globals  : vars/functions required
 ###############################################################################
-function say_hello() {
-    local name="${1:-}"
-    [[ -z "${name}" ]] && return 1
-    echo "Hello, ${name}"
+function function_name() {
+    return 0
 }
+```
+
+Rules:
+- Functions must **return status codes only** (0 = success, non-zero = failure).
+- Functions must not return data via `return`. Use `stdout` or arrays for data.
+
+---
+
+## 5. Logging
+
+### Standalone Scripts
+- Structured logging with levels: INFO, WARN, ERROR, FAIL, PASS, DEBUG, VDEBUG.
+- Colors if `ENABLE_COLOR=1`.
+- File logging if `ENABLE_FILE_LOGGING=1`.
+
+### Libraries
+- Provide fallback loggers (`info`, `warn`, etc.) if not defined.
+
+---
+
+## 6. Error Handling
+
+- Manual error checks only (no `set -e`).
+- Use helpers: `validate_commands`, `validate_env_vars`, `validate_paths_*`.
+- Exit codes must be explicit.
+
+Example:
+```bash
+if ! command -v foo > /dev/null 2>&1; then
+    error "Missing required command: foo"
+    exit 1
+fi
 ```
 
 ---
 
-## Prohibited Practices
+## 7. Pipes & Readability
 
-- ❌ `eval`  
-- ❌ Parsing `ls`  
-- ❌ Useless use of `cat`  
-- ❌ GNU-only options (`grep -P`, `sed -r`, etc.)  
-- ❌ Depending on unquoted expansions  
+- Use “display pipes”** for multi-line pipelines.  
+  Rationale: placing `|` at the **start** of the line makes diffs cleaner, aligns operators visually, and avoids trailing whitespace issues.
+
+```bash
+grep "pattern" file.txt \
+    | sort \
+    | uniq \
+    | awk '{ print $1 }'
+```
+
+- Inline short pipes (`cmd1 | cmd2`) are fine for simple cases.
+
+- Avoid **Useless Use of Cat (UUOC)** — piping a file into a command like `cat file | while ...` creates an unnecessary process and may introduce subshell issues. Instead, redirect input directly:
+```bash
+# BAD (UUOC)
+cat file | while read -r line; do
+    printf '%s
+' "${line}"
+done
+
+# GOOD
+while read -r line; do
+    printf '%s
+' "${line}"
+done < file
+```
+
+- Be aware of **subshell scope loss**:  
+  Variables modified inside a pipeline will not persist outside.
+
+```bash
+# BAD: result is empty because the while loop runs in a subshell
+echo "hello" | while read -r word; do
+    result="${word}"
+done
+printf 'Result: %s
+' "${result}"   # prints empty
+
+# GOOD: process substitution avoids subshell
+while read -r word; do
+    result="${word}"
+done < <(echo "hello")
+printf 'Result: %s
+' "${result}"   # prints "hello"
+```
 
 ---
 
-## References
+## 8. Arrays vs Strings
 
-- [BashGuide](https://mywiki.wooledge.org/BashGuide)  
-- [Bash Pitfalls](https://mywiki.wooledge.org/BashPitfalls)  
-- [BashFAQ](https://mywiki.wooledge.org/BashFAQ)  
-- [ShellCheck Wiki](https://github.com/koalaman/shellcheck/wiki)  
-- [shfmt](https://github.com/mvdan/sh)  
-- [Google Shell Style Guide](https://google.github.io/styleguide/shellguide.html)  
-- [Advanced Bash-Scripting Guide (TLDP)](https://tldp.org/LDP/abs/html/)  
+Why: Space-delimited strings are unsafe — filenames or arguments containing spaces will break parsing. Arrays handle arbitrary input safely and preserve element boundaries.
+
+- ✅ Use arrays for lists: `arr=("a" "b")`
+- ❌ Never use space-delimited strings for lists: `list="a b c"`
+
+Iteration:
+```bash
+arr=("alpha" "beta" "gamma")
+for item in "${arr[@]}"; do
+    printf '%s\n' "${item}"
+done
+```
 
 ---
 
-## License
+## 9. Conditionals & Tests
 
-MIT License
+Why: `[[ ... ]]` is safer and more predictable than `[ ... ]`.  
+- `[[ ]]` does not perform word splitting or pathname expansion.  
+- `[ ]` can break if variables contain `-`, `]`, or glob characters.  
+- `(( ))` is preferred for arithmetic because it's cleaner and avoids string parsing.
+
+- Always use `[[ ... ]]` (not `[ ... ]`).
+- Arithmetic: use `(( ... ))`.
+- Avoid `[` with `<` or `>` (interpreted as redirection).
+
+Example:
+```bash
+if [[ "${x}" -gt 3 ]]; then
+    printf 'x > 3\n'
+fi
+```
+
+---
+
+## 10. Command Substitution
+
+- ✅ Use `$(...)` (nestable, readable).
+- ❌ Ban legacy backticks — they are harder to read, cannot be nested cleanly, and behave inconsistently across shells.
+
+Example:
+```bash
+date_str="$(date +%Y-%m-%d)"
+printf 'Today is %s
+' "${date_str}"
+```
+
+---
+
+## 11. Input Handling
+
+- Always use `read -r` (prevents `\` escaping).
+- Quote variables when using `read`.
+- Avoid `for f in $(ls)` — it breaks on spaces, globbing, and unusual filenames, and spawns an unnecessary `ls` process. ✅ Use `for f in *` instead, which is safer and more portable.
+
+Example:
+```bash
+while read -r line; do
+    printf '%s\n' "${line}"
+done < input.txt
+
+for f in *; do
+    printf 'File: %s\n' "${f}"
+done
+```
+
+---
+
+## 12. Printing
+
+- ✅ Always use `printf` (portable, predictable).
+- ❌ Ban `echo -e` — behavior varies across shells (not portable) and can cause unexpected escapes.
+
+Example:
+```bash
+printf 'Hello %s' "${name}"
+```
+
+---
+
+## 13. External Commands
+
+Why: Forking external commands (`grep`, `awk`, `cut`) is slower and less portable when the same result can be achieved with Bash built-ins.  
+Prefer Bash parameter expansion or built-in string manipulation whenever possible. External tools should only be used when Bash cannot handle the task.
+
+- Avoid `grep | awk | cut` unnecessarily — use **Bash parameter expansion** when possible.
+- Use external commands only when Bash features cannot handle the task.
+
+Example:
+```bash
+# BAD
+echo "${file}" | cut -d. -f1
+
+# GOOD
+base="${file%%.*}"
+printf 'Base filename: %s\n' "${base}"
+```
+
+---
+
+## 14. Signals
+
+- Scripts must trap `SIGINT` and `SIGTERM` gracefully.
+
+- Exit codes should follow the **128 + signal number** convention:  
+  - SIGINT (2) → 128 + 2 = **130**  
+  - SIGTERM (15) → 128 + 15 = **143**  
+  This makes it clear to parent processes or monitoring systems that the script terminated due to a signal.
+
+Example:
+```bash
+function exit_on_signal_sigint() {
+    warn "Program interrupted (SIGINT)."
+    exit 130
+}
+
+function exit_on_signal_sigterm() {
+    warn "Program terminated (SIGTERM)."
+    exit 143
+}
+
+trap exit_on_signal_sigint SIGINT
+trap exit_on_signal_sigterm SIGTERM
+```
+
+---
+
+## 15. Validation Helpers
+
+Scripts should validate environment and dependencies early:
+- `validate_commands`
+- `validate_env_vars`
+- `validate_paths_readable`
+- `validate_paths_writable`
+
+---
+
+## 16. Formatting & Linting
+
+- All code must pass:
+  - **ShellCheck** (with project `.shellcheckrc`)
+  - **shfmt** with options:  
+    ```
+    shfmt -i 4 -ci -bn -kp -sr -ln bash
+    ```
+- Indentation: **4 spaces** (no tabs).
+
+---
+
+# ✅ Summary
+
+This style guide enforces:
+- **Safety-first scripting** (no `set -e`, validated inputs, traps).
+- **Consistency** (4-space indent, snake_case, UPPERCASE constants).
+- **Readability** (structured logging, proc-docs, display pipes).
+- **Portability** (Bash 4+, avoid non-portable constructs).
